@@ -1,0 +1,9 @@
+[Unit]
+Description=Portal service (Glacier implementation)
+PartOf=graphical-session.target
+
+[Service]
+Type=dbus
+BusName=org.freedesktop.impl.portal.desktop.glacier
+ExecStart=@LIBEXECDIR@/xdg-desktop-portal-glacier
+Slice=session.slice

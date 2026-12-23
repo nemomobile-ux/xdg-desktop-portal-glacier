@@ -1,0 +1,18 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+jobs:
+  tests:
+    uses: nemomobile-ux/.github/.github/workflows/build-test.yml@v2
+    with:
+      package: xdg-desktop-portal-glacier
+      # The tests need QtTest and a session bus (dbus-run-session)
+      extra-packages: qt6-test-devel dbus-1-daemon
+      plain: |
+        cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTS=ON
+        cmake --build build
+        ctest --test-dir build --output-on-failure

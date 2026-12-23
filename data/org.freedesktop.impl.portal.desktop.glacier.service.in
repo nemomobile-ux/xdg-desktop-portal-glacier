@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.freedesktop.impl.portal.desktop.glacier
+Exec=@LIBEXECDIR@/xdg-desktop-portal-glacier
+SystemdService=xdg-desktop-portal-glacier.service
