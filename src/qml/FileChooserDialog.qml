@@ -18,6 +18,8 @@ ApplicationWindow {
     readonly property bool choosingFolder: request.directory
     property string currentFolder: request.folder
     property int filterIndex: request.currentFilter
+    // Files shown with a thumbnail
+    readonly property var pictureSuffixes: ["jpg", "jpeg", "png", "gif", "webp", "bmp"]
     // Paths of the chosen files when several can be chosen
     property var selectedPaths: []
     readonly property string savePath: currentFolder.replace(/\/$/, "") + "/" + nameField.text
@@ -156,14 +158,31 @@ ApplicationWindow {
             }
 
             delegate: ListViewItemWithActions {
+                id: fileItem
+
                 // ListViewItemWithActions reads index
                 required property int index
                 required property string fileName
                 required property string filePath
+                required property url fileUrl
+                required property string fileSuffix
                 required property bool fileIsDir
+                readonly property bool isPicture: window.pictureSuffixes.indexOf(fileSuffix.toLowerCase()) >= 0
 
                 label: fileName
-                icon: fileIsDir ? "image://theme/folder-o" : "image://theme/file-o"
+                icon: fileIsDir ? "image://theme/folder-o" : isPicture ? fileUrl : "image://theme/file-o"
+                // Pictures load in the background: a folder of camera photos would block the list
+                iconDelegate: Component {
+                    Image {
+                        width: parent.width
+                        height: parent.height
+                        source: fileItem.icon
+                        sourceSize.width: width
+                        sourceSize.height: height
+                        fillMode: fileItem.isPicture ? Image.PreserveAspectCrop : Image.PreserveAspectFit
+                        asynchronous: fileItem.isPicture
+                    }
+                }
                 showNext: fileIsDir
                 selected: window.selectedPaths.indexOf(filePath) >= 0
                 onClicked: window.fileClicked(filePath, fileIsDir)
