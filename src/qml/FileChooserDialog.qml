@@ -3,11 +3,11 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import QtQuick.Controls as Controls
 import Qt.labs.folderlistmodel
 
 import Nemo
 import Nemo.Controls
+import Nemo.Dialogs
 
 ApplicationWindow {
     id: window
@@ -124,42 +124,6 @@ ApplicationWindow {
             }
         }
 
-        Controls.Popup {
-            id: filterMenu
-            objectName: "filterMenu"
-            parent: Controls.Overlay.overlay
-            anchors.centerIn: parent
-            width: parent.width - 2 * Theme.itemSpacingLarge
-            height: Math.min(filterList.contentHeight, parent.height - 2 * Theme.itemSpacingLarge)
-            modal: true
-            padding: 0
-            background: Rectangle {
-                color: Theme.backgroundColor
-                border.color: Theme.accentColor
-            }
-
-            contentItem: ListView {
-                id: filterList
-                clip: true
-                model: window.request.filterNames
-                delegate: ListViewItemWithActions {
-                    required property int index
-                    required property string modelData
-
-                    objectName: "filter" + index
-                    width: filterList.width
-                    label: modelData
-                    showNext: false
-                    iconVisible: false
-                    selected: index === window.filterIndex
-                    onClicked: {
-                        window.filterIndex = index
-                        filterMenu.close()
-                    }
-                }
-            }
-        }
-
         ListView {
             id: fileList
             anchors {
@@ -247,6 +211,7 @@ ApplicationWindow {
             }
 
             Row {
+                id: buttonRow
                 anchors.horizontalCenter: parent.horizontalCenter
                 spacing: Theme.itemSpacingMedium
 
@@ -254,18 +219,26 @@ ApplicationWindow {
                 Button {
                     id: filterButton
                     objectName: "filterButton"
+                    // A long filter name is elided, the other buttons stay whole
+                    width: Math.min(implicitWidth, bottomArea.width - cancelButton.width - buttonRow.spacing
+                                    - (acceptButton.visible ? acceptButton.width + buttonRow.spacing : 0))
                     visible: !window.choosingFolder && window.request.filterNames.length > 0
                     enabled: window.request.filterNames.length > 1
                     text: window.request.filterNames[window.filterIndex] ?? ""
-                    onClicked: filterMenu.open()
+                    onClicked: {
+                        filterDialog.selectedIndex = window.filterIndex
+                        filterDialog.open()
+                    }
                 }
 
                 Button {
+                    id: cancelButton
                     text: qsTr("Cancel")
                     onClicked: window.request.cancel()
                 }
 
                 Button {
+                    id: acceptButton
                     primary: true
                     // Opening one file needs only a tap on it
                     visible: window.saving || window.choosingFolder || window.request.multiple
@@ -276,5 +249,27 @@ ApplicationWindow {
                 }
             }
         }
+    }
+
+    // A child of the window, not of the page: it covers the header too
+    SelectionDialog {
+        id: filterDialog
+        objectName: "filterMenu"
+        headingText: qsTr("File type")
+        cancelText: qsTr("Cancel")
+        acceptText: qsTr("Select")
+        model: window.request.filterNames
+        delegate: ListViewItemWithActions {
+            required property int index
+            required property string modelData
+
+            objectName: "filter" + index
+            label: modelData
+            showNext: false
+            iconVisible: false
+            selected: index === filterDialog.selectedIndex
+            onClicked: filterDialog.selectedIndex = index
+        }
+        onAccepted: window.filterIndex = filterDialog.selectedIndex
     }
 }

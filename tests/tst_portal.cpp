@@ -58,6 +58,8 @@ private slots:
     void openFileOptionsWithoutFilters();
     void mimeTypeWildcard();
     void chooseFilterFromList();
+    void cancelFilterChoice();
+    void longFilterNameFits();
     void saveFile();
     void saveFileCurrentFile();
     void saveFilesUniqueNames();
@@ -75,6 +77,9 @@ private:
     QDBusMessage waitForReply(QDBusPendingCall pending);
     QString nextHandle();
     void tap(QQuickWindow* window, const QString& objectName);
+    void tapButton(QQuickWindow* window, QQuickItem* parent, const QString& text);
+    std::unique_ptr<QObject> openFilterDialog(QTemporaryDir& folder, QDBusPendingCall& pending,
+        const QString& method = QStringLiteral("OpenFile"), const QString& textName = QStringLiteral("Text"));
 
     QDBusConnection m_client = QDBusConnection(QString());
     FakeDialogHost m_host;
@@ -82,6 +87,7 @@ private:
     PortalService* m_service = nullptr;
     QTemporaryDir m_dataHome;
     int m_handleNumber = 0;
+    QQmlEngine m_engine;
 };
 
 void tst_Portal::initTestCase()
@@ -318,42 +324,95 @@ void tst_Portal::tap(QQuickWindow* window, const QString& objectName)
         item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint());
 }
 
-void tst_Portal::chooseFilterFromList()
+// A visible button with this text in the subtree of parent
+static QQuickItem* findButton(QQuickItem* parent, const QString& text)
 {
-    QTemporaryDir folder;
+    for (QQuickItem* child : parent->childItems()) {
+        if (child->property("text").toString() == text && child->isVisible() && child->property("primary").isValid()) {
+            return child;
+        }
+        if (QQuickItem* found = findButton(child, text)) {
+            return found;
+        }
+    }
+    return nullptr;
+}
+
+void tst_Portal::tapButton(QQuickWindow* window, QQuickItem* parent, const QString& text)
+{
+    QQuickItem* item = nullptr;
+    QTRY_VERIFY2((item = findButton(parent, text)), qPrintable(text));
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+        item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint());
+}
+
+// Opens a dialog with the filters textName, Images and All files on a folder with notes.txt and photo.png
+std::unique_ptr<QObject> tst_Portal::openFilterDialog(QTemporaryDir& folder, QDBusPendingCall& pending,
+    const QString& method, const QString& textName)
+{
     for (const QString& name : { QStringLiteral("notes.txt"), QStringLiteral("photo.png") }) {
         QFile file(folder.filePath(name));
-        QVERIFY(file.open(QIODevice::WriteOnly));
+        if (!file.open(QIODevice::WriteOnly)) {
+            return nullptr;
+        }
     }
-    FileFilter text { QStringLiteral("Text"), { FilterRule { 0, QStringLiteral("*.txt") } } };
+    FileFilter text { textName, { FilterRule { 0, QStringLiteral("*.txt") } } };
     FileFilter images { QStringLiteral("Images"), { FilterRule { 0, QStringLiteral("*.png") } } };
     FileFilter all { QStringLiteral("All files"), { FilterRule { 0, QStringLiteral("*") } } };
     QVariantMap options;
     options.insert(QStringLiteral("filters"), QVariant::fromValue(FileFilterList { text, images, all }));
     options.insert(QStringLiteral("current_folder"), QByteArray(QFile::encodeName(folder.path()) + '\0'));
-    QDBusPendingCall pending = call(QStringLiteral("org.freedesktop.impl.portal.FileChooser"),
-        QStringLiteral("OpenFile"),
+    pending = call(QStringLiteral("org.freedesktop.impl.portal.FileChooser"), method,
         { QVariant::fromValue(QDBusObjectPath(nextHandle())), QString(), QString(), QString(), options });
-    QTRY_COMPARE(m_host.requests.size(), 1);
+    if (!QTest::qWaitFor([this]() { return m_host.requests.size() == 1; })) {
+        return nullptr;
+    }
 
-    QQmlEngine engine;
-    QQmlComponent component(&engine, QUrl::fromLocalFile(QStringLiteral(PORTAL_QML_DIR "/FileChooserDialog.qml")));
+    QQmlComponent component(&m_engine, QUrl::fromLocalFile(QStringLiteral(PORTAL_QML_DIR "/FileChooserDialog.qml")));
     std::unique_ptr<QObject> object(component.createWithInitialProperties({ { QStringLiteral("request"),
         QVariant::fromValue<QObject*>(m_host.requests.first().data()) } }));
     QQuickWindow* window = qobject_cast<QQuickWindow*>(object.get());
-    QVERIFY2(window, qPrintable(component.errorString()));
+    if (!window) {
+        qWarning() << component.errorString();
+        return nullptr;
+    }
     window->resize(480, 800);
     window->show();
-    QVERIFY(QTest::qWaitForWindowExposed(window));
+    if (!QTest::qWaitForWindowExposed(window)) {
+        return nullptr;
+    }
+    return object;
+}
+
+void tst_Portal::chooseFilterFromList()
+{
+    QTemporaryDir folder;
+    QDBusPendingCall pending = QDBusPendingCall::fromError(QDBusError());
+    std::unique_ptr<QObject> object = openFilterDialog(folder, pending);
+    QQuickWindow* window = qobject_cast<QQuickWindow*>(object.get());
+    QVERIFY(window);
+
+    // The filter button is in the bottom row
+    QQuickItem* button = findItem(window->contentItem(), QStringLiteral("filterButton"));
+    QVERIFY(button);
+    QVERIFY(button->mapToScene(QPointF(0, 0)).y() > window->height() / 2);
 
     tap(window, QStringLiteral("filterButton"));
     QVERIFY(!QTest::currentTestFailed());
-    QObject* menu = object->findChild<QObject*>(QStringLiteral("filterMenu"));
-    QVERIFY(menu);
-    QTRY_VERIFY(menu->property("opened").toBool());
+    QQuickItem* dialog = qobject_cast<QQuickItem*>(object->findChild<QObject*>(QStringLiteral("filterMenu")));
+    QVERIFY(dialog);
+    QTRY_VERIFY(dialog->isVisible());
+    QCOMPARE(dialog->property("selectedIndex").toInt(), 0);
+    // The dialog covers the whole window, the header too
+    QCOMPARE(dialog->mapToScene(QPointF(0, 0)), QPointF(0, 0));
+    QCOMPARE(dialog->size(), window->size());
+
     tap(window, QStringLiteral("filter1"));
     QVERIFY(!QTest::currentTestFailed());
-    QTRY_VERIFY(!menu->property("visible").toBool());
+    QCOMPARE(window->property("filterIndex").toInt(), 0);
+    tapButton(window, dialog, QStringLiteral("Select"));
+    QVERIFY(!QTest::currentTestFailed());
+    QTRY_VERIFY(!dialog->isVisible());
     QCOMPARE(window->property("filterIndex").toInt(), 1);
 
     // Only the picture is listed now: a tap opens it
@@ -365,7 +424,60 @@ void tst_Portal::chooseFilterFromList()
     QVariantMap results = qdbus_cast<QVariantMap>(reply.arguments().at(1));
     QCOMPARE(results.value(QStringLiteral("uris")).toStringList(),
         QStringList(QUrl::fromLocalFile(folder.filePath(QStringLiteral("photo.png"))).toString(QUrl::FullyEncoded)));
+    FileFilter images { QStringLiteral("Images"), { FilterRule { 0, QStringLiteral("*.png") } } };
     QVERIFY(demarshall<FileFilter>(results.value(QStringLiteral("current_filter"))) == images);
+}
+
+void tst_Portal::cancelFilterChoice()
+{
+    QTemporaryDir folder;
+    QDBusPendingCall pending = QDBusPendingCall::fromError(QDBusError());
+    std::unique_ptr<QObject> object = openFilterDialog(folder, pending);
+    QQuickWindow* window = qobject_cast<QQuickWindow*>(object.get());
+    QVERIFY(window);
+
+    tap(window, QStringLiteral("filterButton"));
+    QVERIFY(!QTest::currentTestFailed());
+    QQuickItem* dialog = qobject_cast<QQuickItem*>(object->findChild<QObject*>(QStringLiteral("filterMenu")));
+    QVERIFY(dialog);
+    QTRY_VERIFY(dialog->isVisible());
+    tap(window, QStringLiteral("filter2"));
+    QVERIFY(!QTest::currentTestFailed());
+    tapButton(window, dialog, QStringLiteral("Cancel"));
+    QVERIFY(!QTest::currentTestFailed());
+    QTRY_VERIFY(!dialog->isVisible());
+    QCOMPARE(window->property("filterIndex").toInt(), 0);
+
+    // Opened again, the dialog shows the filter in use, not the canceled choice
+    tap(window, QStringLiteral("filterButton"));
+    QVERIFY(!QTest::currentTestFailed());
+    QTRY_VERIFY(dialog->isVisible());
+    QCOMPARE(dialog->property("selectedIndex").toInt(), 0);
+
+    m_host.requests.first()->cancel();
+    QCOMPARE(waitForReply(pending).arguments().at(0).toUInt(), 1u);
+}
+
+void tst_Portal::longFilterNameFits()
+{
+    QTemporaryDir folder;
+    QDBusPendingCall pending = QDBusPendingCall::fromError(QDBusError());
+    std::unique_ptr<QObject> object = openFilterDialog(folder, pending, QStringLiteral("SaveFile"),
+        QStringLiteral("Plain text documents with a very long description (*.txt)"));
+    QQuickWindow* window = qobject_cast<QQuickWindow*>(object.get());
+    QVERIFY(window);
+    window->resize(640, 800);
+    QTRY_COMPARE(window->contentItem()->width(), 640.0);
+
+    // Filter, Cancel and Save stay inside the bottom area
+    QQuickItem* button = findItem(window->contentItem(), QStringLiteral("filterButton"));
+    QVERIFY(button);
+    QQuickItem* row = button->parentItem();
+    QTRY_VERIFY(row->width() <= row->parentItem()->width());
+    QVERIFY(button->width() > 0 && button->width() < button->implicitWidth());
+
+    m_host.requests.first()->cancel();
+    QCOMPARE(waitForReply(pending).arguments().at(0).toUInt(), 1u);
 }
 
 void tst_Portal::saveFile()
