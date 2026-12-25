@@ -52,6 +52,7 @@ private slots:
     void requestClose();
     void openFileFilters();
     void openFileOptionsWithoutFilters();
+    void mimeTypeWildcard();
     void saveFile();
     void saveFileCurrentFile();
     void saveFilesUniqueNames();
@@ -277,6 +278,16 @@ void tst_Portal::openFileOptionsWithoutFilters()
     QCOMPARE(results.value(QStringLiteral("uris")).toStringList(),
         QStringList(QUrl::fromLocalFile(QDir::homePath()).toString(QUrl::FullyEncoded)));
     QVERIFY(!results.contains(QStringLiteral("current_filter")));
+}
+
+void tst_Portal::mimeTypeWildcard()
+{
+    FileFilter pictures { QStringLiteral("Pictures"), { FilterRule { 1, QStringLiteral("image/*") } } };
+    QStringList patterns = pictures.globPatterns();
+    QVERIFY2(patterns.contains(QStringLiteral("*.png")), qPrintable(patterns.join(QLatin1Char(' '))));
+    QVERIFY(patterns.contains(QStringLiteral("*.jpg")));
+    QVERIFY(!patterns.contains(QStringLiteral("*.txt")));
+    QVERIFY(!patterns.contains(QStringLiteral("*.mp4")));
 }
 
 void tst_Portal::saveFile()
