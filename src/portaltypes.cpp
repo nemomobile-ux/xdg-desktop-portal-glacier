@@ -25,6 +25,15 @@ QStringList FileFilter::globPatterns() const
     for (const FilterRule& rule : rules) {
         if (rule.type == 0) {
             patterns.append(rule.pattern);
+        } else if (rule.pattern.endsWith(QLatin1String("/*"))) {
+            // A whole media type such as "image/*", as GTK and Qt apps send it
+            QString prefix = rule.pattern.chopped(1);
+            const QList<QMimeType> allTypes = mimeDatabase.allMimeTypes();
+            for (const QMimeType& mimeType : allTypes) {
+                if (mimeType.name().startsWith(prefix)) {
+                    patterns.append(mimeType.globPatterns());
+                }
+            }
         } else {
             QMimeType mimeType = mimeDatabase.mimeTypeForName(rule.pattern);
             if (mimeType.isValid()) {
