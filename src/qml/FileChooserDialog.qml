@@ -124,20 +124,6 @@ ApplicationWindow {
             }
         }
 
-        Button {
-            id: filterButton
-            objectName: "filterButton"
-            anchors {
-                top: folderBar.bottom
-                topMargin: Theme.itemSpacingSmall
-                horizontalCenter: parent.horizontalCenter
-            }
-            visible: !window.choosingFolder && window.request.filterNames.length > 0
-            enabled: window.request.filterNames.length > 1
-            text: window.request.filterNames[window.filterIndex] ?? ""
-            onClicked: filterMenu.open()
-        }
-
         Controls.Popup {
             id: filterMenu
             objectName: "filterMenu"
@@ -177,7 +163,7 @@ ApplicationWindow {
         ListView {
             id: fileList
             anchors {
-                top: filterButton.visible ? filterButton.bottom : folderBar.bottom
+                top: folderBar.bottom
                 topMargin: Theme.itemSpacingSmall
                 left: parent.left
                 right: parent.right
@@ -263,6 +249,16 @@ ApplicationWindow {
             Row {
                 anchors.horizontalCenter: parent.horizontalCenter
                 spacing: Theme.itemSpacingMedium
+
+                // The filter sits with the other buttons at the bottom, in reach of the thumb
+                Button {
+                    id: filterButton
+                    objectName: "filterButton"
+                    visible: !window.choosingFolder && window.request.filterNames.length > 0
+                    enabled: window.request.filterNames.length > 1
+                    text: window.request.filterNames[window.filterIndex] ?? ""
+                    onClicked: filterMenu.open()
+                }
 
                 Button {
                     text: qsTr("Cancel")
