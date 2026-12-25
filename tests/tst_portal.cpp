@@ -12,6 +12,10 @@
 #include <QDBusReply>
 #include <QDir>
 #include <QFile>
+#include <QQmlComponent>
+#include <QQmlEngine>
+#include <QQuickItem>
+#include <QQuickWindow>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -53,6 +57,7 @@ private slots:
     void openFileFilters();
     void openFileOptionsWithoutFilters();
     void mimeTypeWildcard();
+    void chooseFilterFromList();
     void saveFile();
     void saveFileCurrentFile();
     void saveFilesUniqueNames();
@@ -69,6 +74,7 @@ private:
     QDBusPendingCall call(const QString& interface, const QString& method, const QVariantList& arguments);
     QDBusMessage waitForReply(QDBusPendingCall pending);
     QString nextHandle();
+    void tap(QQuickWindow* window, const QString& objectName);
 
     QDBusConnection m_client = QDBusConnection(QString());
     FakeDialogHost m_host;
@@ -290,6 +296,78 @@ void tst_Portal::mimeTypeWildcard()
     QVERIFY(!patterns.contains(QStringLiteral("*.mp4")));
 }
 
+// Delegates and popups have no QObject parent in the window: search the visual tree
+static QQuickItem* findItem(QQuickItem* parent, const QString& objectName)
+{
+    for (QQuickItem* child : parent->childItems()) {
+        if (child->objectName() == objectName && child->isVisible()) {
+            return child;
+        }
+        if (QQuickItem* found = findItem(child, objectName)) {
+            return found;
+        }
+    }
+    return nullptr;
+}
+
+void tst_Portal::tap(QQuickWindow* window, const QString& objectName)
+{
+    QQuickItem* item = nullptr;
+    QTRY_VERIFY2((item = findItem(window->contentItem(), objectName)), qPrintable(objectName));
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+        item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint());
+}
+
+void tst_Portal::chooseFilterFromList()
+{
+    QTemporaryDir folder;
+    for (const QString& name : { QStringLiteral("notes.txt"), QStringLiteral("photo.png") }) {
+        QFile file(folder.filePath(name));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+    }
+    FileFilter text { QStringLiteral("Text"), { FilterRule { 0, QStringLiteral("*.txt") } } };
+    FileFilter images { QStringLiteral("Images"), { FilterRule { 0, QStringLiteral("*.png") } } };
+    FileFilter all { QStringLiteral("All files"), { FilterRule { 0, QStringLiteral("*") } } };
+    QVariantMap options;
+    options.insert(QStringLiteral("filters"), QVariant::fromValue(FileFilterList { text, images, all }));
+    options.insert(QStringLiteral("current_folder"), QByteArray(QFile::encodeName(folder.path()) + '\0'));
+    QDBusPendingCall pending = call(QStringLiteral("org.freedesktop.impl.portal.FileChooser"),
+        QStringLiteral("OpenFile"),
+        { QVariant::fromValue(QDBusObjectPath(nextHandle())), QString(), QString(), QString(), options });
+    QTRY_COMPARE(m_host.requests.size(), 1);
+
+    QQmlEngine engine;
+    QQmlComponent component(&engine, QUrl::fromLocalFile(QStringLiteral(PORTAL_QML_DIR "/FileChooserDialog.qml")));
+    std::unique_ptr<QObject> object(component.createWithInitialProperties({ { QStringLiteral("request"),
+        QVariant::fromValue<QObject*>(m_host.requests.first().data()) } }));
+    QQuickWindow* window = qobject_cast<QQuickWindow*>(object.get());
+    QVERIFY2(window, qPrintable(component.errorString()));
+    window->resize(480, 800);
+    window->show();
+    QVERIFY(QTest::qWaitForWindowExposed(window));
+
+    tap(window, QStringLiteral("filterButton"));
+    QVERIFY(!QTest::currentTestFailed());
+    QObject* menu = object->findChild<QObject*>(QStringLiteral("filterMenu"));
+    QVERIFY(menu);
+    QTRY_VERIFY(menu->property("opened").toBool());
+    tap(window, QStringLiteral("filter1"));
+    QVERIFY(!QTest::currentTestFailed());
+    QTRY_VERIFY(!menu->property("visible").toBool());
+    QCOMPARE(window->property("filterIndex").toInt(), 1);
+
+    // Only the picture is listed now: a tap opens it
+    QTRY_VERIFY(!findItem(window->contentItem(), QStringLiteral("notes.txt")));
+    tap(window, QStringLiteral("photo.png"));
+    QVERIFY(!QTest::currentTestFailed());
+    QDBusMessage reply = waitForReply(pending);
+    QCOMPARE(reply.arguments().at(0).toUInt(), 0u);
+    QVariantMap results = qdbus_cast<QVariantMap>(reply.arguments().at(1));
+    QCOMPARE(results.value(QStringLiteral("uris")).toStringList(),
+        QStringList(QUrl::fromLocalFile(folder.filePath(QStringLiteral("photo.png"))).toString(QUrl::FullyEncoded)));
+    QVERIFY(demarshall<FileFilter>(results.value(QStringLiteral("current_filter"))) == images);
+}
+
 void tst_Portal::saveFile()
 {
     QTemporaryDir folder;
@@ -501,5 +579,5 @@ void tst_Portal::versions()
     }
 }
 
-QTEST_GUILESS_MAIN(tst_Portal)
+QTEST_MAIN(tst_Portal)
 #include "tst_portal.moc"

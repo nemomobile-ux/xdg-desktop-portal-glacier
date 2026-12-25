@@ -3,6 +3,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Controls as Controls
 import Qt.labs.folderlistmodel
 
 import Nemo
@@ -125,15 +126,52 @@ ApplicationWindow {
 
         Button {
             id: filterButton
+            objectName: "filterButton"
             anchors {
                 top: folderBar.bottom
                 topMargin: Theme.itemSpacingSmall
                 horizontalCenter: parent.horizontalCenter
             }
-            visible: !window.choosingFolder && window.request.filterNames.length > 1
+            visible: !window.choosingFolder && window.request.filterNames.length > 0
+            enabled: window.request.filterNames.length > 1
             text: window.request.filterNames[window.filterIndex] ?? ""
-            // A tap shows the next filter of the list
-            onClicked: window.filterIndex = (window.filterIndex + 1) % window.request.filterNames.length
+            onClicked: filterMenu.open()
+        }
+
+        Controls.Popup {
+            id: filterMenu
+            objectName: "filterMenu"
+            parent: Controls.Overlay.overlay
+            anchors.centerIn: parent
+            width: parent.width - 2 * Theme.itemSpacingLarge
+            height: Math.min(filterList.contentHeight, parent.height - 2 * Theme.itemSpacingLarge)
+            modal: true
+            padding: 0
+            background: Rectangle {
+                color: Theme.backgroundColor
+                border.color: Theme.accentColor
+            }
+
+            contentItem: ListView {
+                id: filterList
+                clip: true
+                model: window.request.filterNames
+                delegate: ListViewItemWithActions {
+                    required property int index
+                    required property string modelData
+
+                    objectName: "filter" + index
+                    width: filterList.width
+                    label: modelData
+                    showNext: false
+                    iconVisible: false
+                    selected: index === window.filterIndex
+                    onClicked: {
+                        window.filterIndex = index
+                        filterMenu.close()
+                    }
+                }
+            }
         }
 
         ListView {
@@ -169,6 +207,7 @@ ApplicationWindow {
                 required property bool fileIsDir
                 readonly property bool isPicture: window.pictureSuffixes.indexOf(fileSuffix.toLowerCase()) >= 0
 
+                objectName: fileName
                 label: fileName
                 icon: fileIsDir ? "image://theme/folder-o" : isPicture ? fileUrl : "image://theme/file-o"
                 // Pictures load in the background: a folder of camera photos would block the list
