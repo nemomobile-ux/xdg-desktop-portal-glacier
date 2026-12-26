@@ -7,6 +7,7 @@ import Qt.labs.folderlistmodel
 
 import Nemo
 import Nemo.Controls
+import Nemo.Dialogs
 
 ApplicationWindow {
     id: window
@@ -123,23 +124,10 @@ ApplicationWindow {
             }
         }
 
-        Button {
-            id: filterButton
-            anchors {
-                top: folderBar.bottom
-                topMargin: Theme.itemSpacingSmall
-                horizontalCenter: parent.horizontalCenter
-            }
-            visible: !window.choosingFolder && window.request.filterNames.length > 1
-            text: window.request.filterNames[window.filterIndex] ?? ""
-            // A tap shows the next filter of the list
-            onClicked: window.filterIndex = (window.filterIndex + 1) % window.request.filterNames.length
-        }
-
         ListView {
             id: fileList
             anchors {
-                top: filterButton.visible ? filterButton.bottom : folderBar.bottom
+                top: folderBar.bottom
                 topMargin: Theme.itemSpacingSmall
                 left: parent.left
                 right: parent.right
@@ -169,6 +157,7 @@ ApplicationWindow {
                 required property bool fileIsDir
                 readonly property bool isPicture: window.pictureSuffixes.indexOf(fileSuffix.toLowerCase()) >= 0
 
+                objectName: fileName
                 label: fileName
                 icon: fileIsDir ? "image://theme/folder-o" : isPicture ? fileUrl : "image://theme/file-o"
                 // Pictures load in the background: a folder of camera photos would block the list
@@ -222,15 +211,34 @@ ApplicationWindow {
             }
 
             Row {
+                id: buttonRow
                 anchors.horizontalCenter: parent.horizontalCenter
                 spacing: Theme.itemSpacingMedium
 
+                // The filter sits with the other buttons at the bottom, in reach of the thumb
                 Button {
+                    id: filterButton
+                    objectName: "filterButton"
+                    // A long filter name is elided, the other buttons stay whole
+                    width: Math.min(implicitWidth, bottomArea.width - cancelButton.width - buttonRow.spacing
+                                    - (acceptButton.visible ? acceptButton.width + buttonRow.spacing : 0))
+                    visible: !window.choosingFolder && window.request.filterNames.length > 0
+                    enabled: window.request.filterNames.length > 1
+                    text: window.request.filterNames[window.filterIndex] ?? ""
+                    onClicked: {
+                        filterDialog.selectedIndex = window.filterIndex
+                        filterDialog.open()
+                    }
+                }
+
+                Button {
+                    id: cancelButton
                     text: qsTr("Cancel")
                     onClicked: window.request.cancel()
                 }
 
                 Button {
+                    id: acceptButton
                     primary: true
                     // Opening one file needs only a tap on it
                     visible: window.saving || window.choosingFolder || window.request.multiple
@@ -241,5 +249,27 @@ ApplicationWindow {
                 }
             }
         }
+    }
+
+    // A child of the window, not of the page: it covers the header too
+    SelectionDialog {
+        id: filterDialog
+        objectName: "filterMenu"
+        headingText: qsTr("File type")
+        cancelText: qsTr("Cancel")
+        acceptText: qsTr("Select")
+        model: window.request.filterNames
+        delegate: ListViewItemWithActions {
+            required property int index
+            required property string modelData
+
+            objectName: "filter" + index
+            label: modelData
+            showNext: false
+            iconVisible: false
+            selected: index === filterDialog.selectedIndex
+            onClicked: filterDialog.selectedIndex = index
+        }
+        onAccepted: window.filterIndex = filterDialog.selectedIndex
     }
 }
