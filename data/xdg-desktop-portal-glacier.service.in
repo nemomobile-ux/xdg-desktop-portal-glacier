@@ -1,5 +1,7 @@
 [Unit]
 Description=Portal service (Glacier implementation)
+After=graphical-session.target
+Requisite=graphical-session.target
 PartOf=graphical-session.target
 
 [Service]
